@@ -18,7 +18,7 @@ use crate::trajectory::{Feed, Preview};
 use crate::views::{self, Plane};
 use at_core::dynamics::{Mode, Model};
 use at_core::engine::{Meter, CEILING_KNEE, TRAJECTORY_INTERVAL};
-use at_core::params::{ParamDesc, ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
+use at_core::params::{Mapping, ParamDesc, ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
 use at_core::presets::FACTORY;
 use at_core::state::{Preset, MAX_NAME_BYTES};
 use at_core::voice::MAX_VOICES;
@@ -128,28 +128,31 @@ fn snapshot_values(port: &dyn HostPort) -> ParamValues {
     ParamValues(std::array::from_fn(|i| port.param(DESCRIPTORS[i].id)))
 }
 
-/// The error of converting a plain value to normalized form and back, in
-/// normalized units. Only the logarithmic parameters have one: at most
-/// 7 epsilon over 20 round trips of 200 000 values of each. Twice that leaves
-/// room for another platform's `ln` and `powf`.
-const CONVERSION_ERROR: f64 = 16.0 * f64::EPSILON;
+/// The error of converting the plain value of a logarithmic parameter to
+/// normalized form and back, in normalized units: at most 7 epsilon over 20
+/// round trips of 200 000 values of each. Twice that leaves room for another
+/// platform's `ln` and `powf`. With the other mappings the first trip gives a
+/// number that every later trip returns unchanged, so they need none.
+const LOG_CONVERSION_ERROR: f64 = 16.0 * f64::EPSILON;
 
 /// `true` if `value` is the preset's value, or what is left of it after a
 /// host has carried it in normalized form (VST3), in double or in single
-/// precision. Nothing else near it counts: a value that sits where its text
-/// rounds the other way is a visible edit however small the step. The ends
-/// of a range and whole numbers survive the conversion exactly, so there only
-/// the value itself counts.
+/// precision. Nothing else near it counts, not even the next number, except
+/// where the conversion itself is inexact: inside the range of a logarithmic
+/// parameter.
 fn same_setting(d: &ParamDesc, preset: f64, value: f64) -> bool {
-    if value == preset {
-        return true;
-    }
-    let sent = d.to_normalized(preset);
-    if d.is_stepped() || sent <= 0.0 || sent >= 1.0 {
+    // Checked first: the conversion puts something valid in place of a value that is not.
+    if !d.is_valid_plain(value) {
         return false;
     }
+    let sent = d.to_normalized(preset);
+    let carried = [sent, f64::from(sent as f32)];
+    if value == preset || carried.iter().any(|n| d.sanitize_normalized(*n) == Some(value)) {
+        return true;
+    }
+    let inexact = d.mapping == Mapping::Log && sent > 0.0 && sent < 1.0;
     let got = d.to_normalized(value);
-    [sent, f64::from(sent as f32)].iter().any(|n| (got - n).abs() <= CONVERSION_ERROR)
+    inexact && carried.iter().any(|n| (got - n).abs() <= LOG_CONVERSION_ERROR)
 }
 
 /// Index of the factory preset that `values` is, see [`same_setting`].
