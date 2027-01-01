@@ -153,9 +153,11 @@ Release workflow uses; its CI run 51135165830 likewise not read). Neither has be
   its join, the editor's thread is still releasing its window for a moment after the close returns.
 * **Issue 6, fixed (2026-12-25):** in VST3 a factory preset was shown as "Custom patch" after a save and reopen,
   because the normalized round trip changes the last bits of the logarithmic parameters and the editor compared
-  exactly. It now compares settings (`ui::SAME_SETTING`). Gates on that branch: 237 tests in 18 targets, 0 failed;
-  `at08_editor` and `at10_vst3_abi` also pass as Windows (gnu) executables; mutations `editor-preset-exact` and
-  `editor-preset-loose` KILLED. Not checked in a real host.
+  exactly. It now accepts the value and its double- and single-precision round trips, and nothing else
+  (`ui::same_setting`; the review of pull request 24 found that a first version also accepted visible edits, such as
+  Rate 0.125 to 0.1250001). Measured conversion error: at most 7 epsilon. Gates on that branch: 238 tests in 18
+  targets, 0 failed; `at08_editor` and `at10_vst3_abi` also pass as Windows (gnu) executables; mutations `editor-preset-exact`,
+  `editor-preset-loose`, `editor-preset-endpoint` and `editor-preset-single` KILLED. Not checked in a real host.
 * No test fails on this machine. The earlier flake in `at10_vst3_gui` was a test defect (a covered window on the shared
   desktop) and is fixed.
 * The benchmark depends on what else runs on this machine (see acceptance.md, AT-06).

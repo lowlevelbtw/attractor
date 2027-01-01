@@ -659,8 +659,8 @@ fn choosing_presets_reports_exactly_the_changed_parameters() {
 }
 
 /// VST3 carries values in normalized form, and the round trip changes the
-/// last bits of the logarithmic parameters. The preset is still that preset;
-/// a change a person can make is not.
+/// last bits of the logarithmic parameters. The preset is still that preset,
+/// however often it makes the trip; any other value is not, however close.
 #[test]
 fn a_factory_preset_is_recognised_after_the_normalized_round_trip_and_nothing_else_is() {
     let mut inexact = 0;
@@ -674,8 +674,30 @@ fn a_factory_preset_is_recognised_after_the_normalized_round_trip_and_nothing_el
             single.set(d.id, d.sanitize_normalized(n as f32 as f64).unwrap());
         }
         inexact += usize::from(double != exact);
-        for (what, v) in [("exact", exact), ("double", double), ("single", single)] {
-            assert_eq!(matching_factory(&v), Some(i), "{} ({what})", preset.name);
+        for (what, mut v) in [("exact", exact), ("double", double), ("single", single)] {
+            for trip in 0..10 {
+                assert_eq!(matching_factory(&v), Some(i), "{} ({what}, {trip} more round trips)", preset.name);
+                for d in DESCRIPTORS.iter() {
+                    assert_eq!(d.format_plain(v.get(d.id)), d.format_plain(exact.get(d.id)), "{} ({what}): {}", preset.name, d.key);
+                    v.set(d.id, d.sanitize_normalized(d.to_normalized(v.get(d.id))).unwrap());
+                }
+            }
+        }
+        // A billionth of the range away, from the value and from its single-precision image, is another
+        // patch. At an end of the range, where the trip is exact, so is the very next number.
+        for d in DESCRIPTORS.iter().filter(|d| !d.is_stepped()) {
+            let n = d.to_normalized(exact.get(d.id));
+            for from in [n, n as f32 as f64] {
+                let moved = exact.with(d.id, d.to_plain(if from < 0.5 { from + 1.0e-9 } else { from - 1.0e-9 }));
+                assert_eq!(matching_factory(&moved), None, "{} with {} a billionth away", preset.name, d.key);
+            }
+            let v = exact.get(d.id);
+            if v == d.min || v == d.max {
+                // Admission turns anything below 1e-30 into zero, so the next number after 0 is above that.
+                let next = if v == d.min { v.next_up().max(v + 1.0e-29) } else { v.next_down() };
+                assert_ne!(exact.with(d.id, next), exact);
+                assert_eq!(matching_factory(&exact.with(d.id, next)), None, "{} with {} just off its end", preset.name, d.key);
+            }
         }
         // One step of what the value text shows, or of a whole-number parameter, is another patch.
         for d in DESCRIPTORS.iter() {
@@ -698,6 +720,21 @@ fn a_factory_preset_is_recognised_after_the_normalized_round_trip_and_nothing_el
     h.get_by_label(">").click();
     h.run();
     assert_eq!(values(&h), FACTORY[i + 1].values());
+}
+
+/// 0.125 is the middle between two value texts: a step of a ten-millionth is
+/// enough to change what the Rate field shows, so the name must go with it.
+#[test]
+fn an_edit_that_changes_a_value_text_is_a_custom_patch_however_small_it_is() {
+    let i = FACTORY.iter().position(|p| p.name == "Slow Collapse").unwrap();
+    let mut h = harness(Fixture::with_values(&FACTORY[i].values(), true));
+    h.get_by_role_and_label(Role::ComboBox, "Preset: Slow Collapse");
+    let text = |h: &Harness<'_, Fixture>| P::Rate.desc().format_plain(values(h).get(P::Rate));
+    assert_eq!(text(&h), "0.12x");
+    type_value(&mut h, "Rate", "0.1250001");
+    assert_eq!((values(&h).get(P::Rate), text(&h).as_str()), (0.1250001, "0.13x"));
+    assert!(h.query_by_label("Preset: Slow Collapse").is_none(), "the edited patch still carries the preset's name");
+    h.get_by_role_and_label(Role::ComboBox, "Preset: Custom patch");
 }
 
 #[test]

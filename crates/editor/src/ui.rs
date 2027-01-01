@@ -18,7 +18,7 @@ use crate::trajectory::{Feed, Preview};
 use crate::views::{self, Plane};
 use at_core::dynamics::{Mode, Model};
 use at_core::engine::{Meter, CEILING_KNEE, TRAJECTORY_INTERVAL};
-use at_core::params::{ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
+use at_core::params::{ParamDesc, ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
 use at_core::presets::FACTORY;
 use at_core::state::{Preset, MAX_NAME_BYTES};
 use at_core::voice::MAX_VOICES;
@@ -128,24 +128,35 @@ fn snapshot_values(port: &dyn HostPort) -> ParamValues {
     ParamValues(std::array::from_fn(|i| port.param(DESCRIPTORS[i].id)))
 }
 
-/// How far apart, in normalized units, two values of a continuous parameter
-/// may be and still count as the same setting of a factory preset. VST3
-/// carries every edit in normalized form, and the way there and back is not
-/// exact for the logarithmic parameters (8 ms comes back as
-/// 7.999999999999998 ms); a host that keeps single-precision values adds
-/// about 1e-7. A millionth of the range is above both and far below
-/// anything a control or its value text can show.
-const SAME_SETTING: f64 = 1.0e-6;
+/// The error of converting a plain value to normalized form and back, in
+/// normalized units. Only the logarithmic parameters have one: at most
+/// 7 epsilon over 20 round trips of 200 000 values of each. Twice that leaves
+/// room for another platform's `ln` and `powf`.
+const CONVERSION_ERROR: f64 = 16.0 * f64::EPSILON;
 
-/// Index of the factory preset that `values` is: whole-number parameters are
-/// equal, the others are the same setting (see [`SAME_SETTING`]).
+/// `true` if `value` is the preset's value, or what is left of it after a
+/// host has carried it in normalized form (VST3), in double or in single
+/// precision. Nothing else near it counts: a value that sits where its text
+/// rounds the other way is a visible edit however small the step. The ends
+/// of a range and whole numbers survive the conversion exactly, so there only
+/// the value itself counts.
+fn same_setting(d: &ParamDesc, preset: f64, value: f64) -> bool {
+    if value == preset {
+        return true;
+    }
+    let sent = d.to_normalized(preset);
+    if d.is_stepped() || sent <= 0.0 || sent >= 1.0 {
+        return false;
+    }
+    let got = d.to_normalized(value);
+    [sent, f64::from(sent as f32)].iter().any(|n| (got - n).abs() <= CONVERSION_ERROR)
+}
+
+/// Index of the factory preset that `values` is, see [`same_setting`].
 pub fn matching_factory(values: &ParamValues) -> Option<usize> {
     FACTORY.iter().position(|p| {
         let preset = p.values();
-        DESCRIPTORS.iter().all(|d| {
-            let (a, b) = (preset.get(d.id), values.get(d.id));
-            a == b || (!d.is_stepped() && (d.to_normalized(a) - d.to_normalized(b)).abs() <= SAME_SETTING)
-        })
+        DESCRIPTORS.iter().all(|d| same_setting(d, preset.get(d.id), values.get(d.id)))
     })
 }
 
