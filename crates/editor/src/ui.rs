@@ -18,7 +18,7 @@ use crate::trajectory::{Feed, Preview};
 use crate::views::{self, Plane};
 use at_core::dynamics::{Mode, Model};
 use at_core::engine::{Meter, CEILING_KNEE, TRAJECTORY_INTERVAL};
-use at_core::params::{ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
+use at_core::params::{Mapping, ParamDesc, ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
 use at_core::presets::FACTORY;
 use at_core::state::{Preset, MAX_NAME_BYTES};
 use at_core::voice::MAX_VOICES;
@@ -128,9 +128,39 @@ fn snapshot_values(port: &dyn HostPort) -> ParamValues {
     ParamValues(std::array::from_fn(|i| port.param(DESCRIPTORS[i].id)))
 }
 
-/// Index of the factory preset whose values are exactly `values`.
+/// The error of converting the plain value of a logarithmic parameter to
+/// normalized form and back, in normalized units: at most 7 epsilon over 20
+/// round trips of 200 000 values of each. Twice that leaves room for another
+/// platform's `ln` and `powf`. With the other mappings the first trip gives a
+/// number that every later trip returns unchanged, so they need none.
+const LOG_CONVERSION_ERROR: f64 = 16.0 * f64::EPSILON;
+
+/// `true` if `value` is the preset's value, or what is left of it after a
+/// host has carried it in normalized form (VST3), in double or in single
+/// precision. Nothing else near it counts, not even the next number, except
+/// where the conversion itself is inexact: inside the range of a logarithmic
+/// parameter.
+fn same_setting(d: &ParamDesc, preset: f64, value: f64) -> bool {
+    // Checked first: the conversion puts something valid in place of a value that is not.
+    if !d.is_valid_plain(value) {
+        return false;
+    }
+    let sent = d.to_normalized(preset);
+    let carried = [sent, f64::from(sent as f32)];
+    if value == preset || carried.iter().any(|n| d.sanitize_normalized(*n) == Some(value)) {
+        return true;
+    }
+    let inexact = d.mapping == Mapping::Log && sent > 0.0 && sent < 1.0;
+    let got = d.to_normalized(value);
+    inexact && carried.iter().any(|n| (got - n).abs() <= LOG_CONVERSION_ERROR)
+}
+
+/// Index of the factory preset that `values` is, see [`same_setting`].
 pub fn matching_factory(values: &ParamValues) -> Option<usize> {
-    FACTORY.iter().position(|p| p.values() == *values)
+    FACTORY.iter().position(|p| {
+        let preset = p.values();
+        DESCRIPTORS.iter().all(|d| same_setting(d, preset.get(d.id), values.get(d.id)))
+    })
 }
 
 /// `true` if records `per_record` model-time units apart are close enough

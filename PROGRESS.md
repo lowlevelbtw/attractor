@@ -151,6 +151,14 @@ Release workflow uses; its CI run 51135165830 likewise not read). Neither has be
   ADR 0002): the paint flood of a clipped editor on Windows, and the editor outliving its window's close on X11.
   One consequence is not curable in the plugin and is an accepted limitation (ADR 0002, 18): when baseview skips
   its join, the editor's thread is still releasing its window for a moment after the close returns.
+* **Issue 6, fixed (2026-12-25):** in VST3 a factory preset was shown as "Custom patch" after a save and reopen,
+  because the normalized round trip changes the last bits of the logarithmic parameters and the editor compared
+  exactly. It now accepts the value and its double- and single-precision round trips (`ui::same_setting`), with an
+  allowance only inside the range of a logarithmic parameter, where the conversion is inexact (measured: at most
+  7 epsilon; allowed: 16). Two reviews of pull request 24 found earlier versions too generous: Rate 0.125 to 0.1250001,
+  Width 0.1 to the next number, and a value that is not a number. Gates on that branch: 238 tests in 18 targets,
+  0 failed; `at08_editor` and `at10_vst3_abi` also pass as Windows (gnu) executables; the six `editor-preset-*`
+  mutations KILLED. Not checked in a real host.
 * No test fails on this machine. The earlier flake in `at10_vst3_gui` was a test defect (a covered window on the shared
   desktop) and is fixed.
 * The benchmark depends on what else runs on this machine (see acceptance.md, AT-06).
